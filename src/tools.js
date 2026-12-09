@@ -11,26 +11,29 @@ import { systemInfo, sensors, power, setBootOnce, POWER_ACTIONS } from './redfis
 import { mediaStatus, configureShare, listImages, startImage, stopImage } from './media.js';
 import { checkUpdate, prepareImage, flashImage, waitForBmc, resetBmc } from './firmware.js';
 import { loadSession, sessionFile } from './session.js';
+import { withOldNames } from './env.js';
 
 export const VERSION = '0.2.0';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Settings from the environment. All tools are always available: the login session is the access control. */
 export function flagsFromEnv(env = process.env) {
-  return { maxSide: +(env.ASUS_IPMI_SCREENSHOT_MAX || 1024) };
+  withOldNames(env);
+  return { maxSide: +(env.MEGARAC_SCREENSHOT_MAX || 1024) };
 }
 
 /** Bmc for a host from the environment: password, or tokens from `login` (re-read when they change). */
 export function bmcFromEnv(host, env = process.env) {
+  withOldNames(env);
   const sessionPath = sessionFile(host);
-  const session = env.ASUS_IPMI_PASSWORD ? null : loadSession(host);
-  if (!env.ASUS_IPMI_PASSWORD && !session) {
-    throw new Error(`No credentials for ${host}: no session file at ${sessionPath}. Run once in a terminal: asus-ipmi-mcp login ${host} ` +
-      '(asks for the password, stores only session tokens), or set ASUS_IPMI_PASSWORD. If login was run, check that XDG_STATE_HOME / ASUS_IPMI_SESSION_FILE are the same here.');
+  const session = env.MEGARAC_PASSWORD ? null : loadSession(host);
+  if (!env.MEGARAC_PASSWORD && !session) {
+    throw new Error(`No credentials for ${host}: no session file at ${sessionPath}. Run once in a terminal: megarac-mcp login ${host} ` +
+      '(asks for the password, stores only session tokens), or set MEGARAC_PASSWORD. If login was run, check that XDG_STATE_HOME / MEGARAC_SESSION_FILE are the same here.');
   }
   return new Bmc({
-    host, user: env.ASUS_IPMI_USER || 'admin', password: env.ASUS_IPMI_PASSWORD, session, sessionPath,
-    reloadSession: env.ASUS_IPMI_PASSWORD ? null : () => loadSession(host),
+    host, user: env.MEGARAC_USER || 'admin', password: env.MEGARAC_PASSWORD, session, sessionPath,
+    reloadSession: env.MEGARAC_PASSWORD ? null : () => loadSession(host),
   });
 }
 
@@ -212,7 +215,7 @@ export function createTools({ bmc, flags = flagsFromEnv(), log = () => {} }) {
       double: z.boolean().optional(),
     },
   }, async ({ x, y, button = 'left', double = false }) => {
-    await kvm.ensure();
+    await kvm.ensure(); await kvm.inputReady();
     const b = BUTTON[button];
     for (let i = 0; i < (double ? 2 : 1); i++) {
       kvm.mouse(x, y, 0); await sleep(50);
@@ -226,14 +229,14 @@ export function createTools({ bmc, flags = flagsFromEnv(), log = () => {} }) {
     title: 'Move mouse',
     description: 'Moves the pointer to absolute screen coordinates (also wakes a sleeping display).',
     inputSchema: { x: z.number(), y: z.number() },
-  }, async ({ x, y }) => { await kvm.ensure(); kvm.mouse(x, y, 0); return text(`moved to ${x},${y}`); });
+  }, async ({ x, y }) => { await kvm.ensure(); await kvm.inputReady(); kvm.mouse(x, y, 0); return text(`moved to ${x},${y}`); });
 
   add('drag', {
     title: 'Mouse drag',
     description: 'Press left button at (x1,y1), move to (x2,y2), release.',
     inputSchema: { x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number() },
   }, async ({ x1, y1, x2, y2 }) => {
-    await kvm.ensure();
+    await kvm.ensure(); await kvm.inputReady();
     kvm.mouse(x1, y1, 0); await sleep(50); kvm.mouse(x1, y1, 1); await sleep(80);
     for (let i = 1; i <= 10; i++) { kvm.mouse(x1 + (x2 - x1) * i / 10, y1 + (y2 - y1) * i / 10, 1); await sleep(30); }
     kvm.mouse(x2, y2, 0);
@@ -245,7 +248,7 @@ export function createTools({ bmc, flags = flagsFromEnv(), log = () => {} }) {
     description: 'Scrolls at a position. Positive amount scrolls up, negative down (wheel notches).',
     inputSchema: { x: z.number(), y: z.number(), amount: z.number().int().min(-20).max(20) },
   }, async ({ x, y, amount }) => {
-    await kvm.ensure();
+    await kvm.ensure(); await kvm.inputReady();
     const step = Math.sign(amount);
     for (let i = 0; i < Math.abs(amount); i++) { kvm.mouse(x, y, 0, step); await sleep(40); }
     kvm.mouse(x, y, 0, 0);
@@ -267,7 +270,7 @@ export function createTools({ bmc, flags = flagsFromEnv(), log = () => {} }) {
   }, async ({ text: t, delay_ms = 30, expect_screen, then_screenshot }) => {
     const bad = [...t].filter((c) => !CHARS[c]);
     if (bad.length) throw new Error(`cannot type characters: ${JSON.stringify([...new Set(bad)].join(''))}`);
-    await kvm.ensure();
+    await kvm.ensure(); await kvm.inputReady();
     const refused = await guard(expect_screen);
     if (refused) return refused;
     const before = copyImage();
@@ -288,7 +291,7 @@ export function createTools({ bmc, flags = flagsFromEnv(), log = () => {} }) {
     },
   }, async ({ keys, repeat = 1, delay_ms = 120, expect_screen, then_screenshot }) => {
     const parsed = keys.map(parseCombo);
-    await kvm.ensure();
+    await kvm.ensure(); await kvm.inputReady();
     const refused = await guard(expect_screen);
     if (refused) return refused;
     const before = copyImage();
@@ -324,6 +327,8 @@ export function createTools({ bmc, flags = flagsFromEnv(), log = () => {} }) {
       last_frame_age_s: kvm.lastFrameAt ? Math.round((Date.now() - kvm.lastFrameAt) / 1000) : null,
       mouse_mode: { 1: 'relative', 2: 'absolute', 3: 'other' }[kvm.mouseMode] || kvm.mouseMode,
       other_clients: kvm.otherClients,
+      hid_power_save: kvm.powerSave,
+      ...(kvm.hidReadyAt > Date.now() ? { input_ready_in_s: Math.ceil((kvm.hidReadyAt - Date.now()) / 1000) } : {}),
     });
   });
 
@@ -400,12 +405,12 @@ export function createTools({ bmc, flags = flagsFromEnv(), log = () => {} }) {
   // ---------------- BMC firmware ----------------
   add('firmware_check_update', {
     title: 'Check for IPMI card firmware updates',
-    description: 'Compares the card firmware with the releases on the ASUS support page (version, date, SHA-256).',
+    description: 'ASUS IPMI Expansion Card only. Compares the card firmware with the releases on the ASUS support page (version, date, SHA-256).',
     inputSchema: {},
   }, async () => text(await checkUpdate(bmc)));
 
   const restartNote = bmc.tokenMode
-    ? ' The card restart ends the stored login session: run "asus-ipmi-mcp login <host>" again afterwards (the server picks up the new tokens by itself).'
+    ? ' The card restart ends the stored login session: run "megarac-mcp login <host>" again afterwards (the server picks up the new tokens by itself).'
     : '';
 
   {
