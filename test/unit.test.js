@@ -339,3 +339,21 @@ test('normalizeVersion', async () => {
   assert.equal((await currentFirmware(bmc)).version, '1.3.13');
   await fake.close();
 });
+
+test('media: mount sends the index the card lists the image under, unmount the active one', async () => {
+  const { startImage, stopImage } = await import('../src/media.js');
+  const calls = [];
+  const bmc = { api: async (method, url, body) => {
+    calls.push([method, url, body]);
+    if (url.endsWith('/remote/images')) return [
+      { id: 1, image_type: 1, image_index: 0, image_name: 'a.iso' },
+      { id: 2, image_type: 1, image_index: 1, image_name: 'b.iso' }];
+    if (url.endsWith('/active_redirections')) return [{ id: 1, media_type: 1, media_index: 0, image_name: 'b.iso' }];
+    return {};
+  } };
+  await startImage(bmc, { image: 'b.iso' });
+  assert.deepEqual(calls.at(-1)[2], { image_name: 'b.iso', image_type: 1, image_redirection: 1, image_index: 1 });
+  await assert.rejects(() => startImage(bmc, { image: 'missing.iso' }), /not on the share.*a\.iso, b\.iso/);
+  await stopImage(bmc, { image: 'b.iso' });
+  assert.deepEqual(calls.at(-1)[2], { image_name: 'b.iso', image_type: 1, image_index: 0 });
+});
