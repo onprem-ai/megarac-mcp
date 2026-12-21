@@ -43,15 +43,34 @@ export async function listImages(bmc) {
   return bmc.api('GET', '/api/settings/media/remote/images');
 }
 
-export async function startImage(bmc, { image, kind = 'cd', index = 0 }) {
+/** Index the card lists an image under. The card picks the image by this index, not by its name. */
+async function imageIndex(bmc, image, type) {
+  const images = await listImages(bmc);
+  const hit = (Array.isArray(images) ? images : []).find((i) => i.image_name === image && (i.image_type ?? type) === type);
+  if (!hit) {
+    const names = (Array.isArray(images) ? images : []).map((i) => i.image_name).join(', ') || 'none';
+    throw new Error(`image "${image}" is not on the share (the card lists: ${names}); check media_configure_share and media_list_images`);
+  }
+  return hit.image_index;
+}
+
+export async function startImage(bmc, { image, kind = 'cd', index }) {
   const type = TYPE[kind];
   if (!type) throw new Error('kind must be "cd" or "hd"');
   const ext = image.split('.').pop().toLowerCase();
   if (type === 1 && !['iso', 'nrg'].includes(ext)) throw new Error('CD/DVD redirection supports .iso/.nrg only');
   if (type === 4 && !['img', 'ima'].includes(ext)) throw new Error('hard-disk redirection supports .img/.ima only');
+  // With a fixed index 0 the card attached the first image in the folder, whatever name was sent.
+  if (index === undefined) index = await imageIndex(bmc, image, type);
   return bmc.api('POST', '/api/settings/media/remote/start-media', { image_name: image, image_type: type, image_redirection: 1, image_index: index });
 }
 
-export async function stopImage(bmc, { image, kind = 'cd', index = 0 }) {
-  return bmc.api('POST', '/api/settings/media/remote/stop-media', { image_name: image, image_type: TYPE[kind], image_index: index });
+export async function stopImage(bmc, { image, kind = 'cd', index }) {
+  const type = TYPE[kind];
+  if (index === undefined) {
+    const active = await bmc.api('GET', '/api/settings/media/active_redirections').catch(() => []);
+    const hit = (Array.isArray(active) ? active : []).find((a) => a.image_name === image && (a.media_type ?? type) === type);
+    index = hit ? hit.media_index : 0;
+  }
+  return bmc.api('POST', '/api/settings/media/remote/stop-media', { image_name: image, image_type: type, image_index: index });
 }

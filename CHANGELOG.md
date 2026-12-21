@@ -8,6 +8,10 @@ Fixes and features from a fleet session (four cards, firmware 1.1.35 → 1.3.13)
   override, virtual media, firmware, `bmc_reset`) are always available; the login session is the
   access control. Existing configs that set these variables keep working (they are ignored).
 
+- **Fix: `media_mount` attached the wrong image.** It always sent image index 0, and the card picks
+  the image by index, not by name: with two ISOs in the folder the first one was attached. The index
+  is now looked up in the card's list by name (`media_unmount`: in the active redirections), and a
+  name that is not on the share is refused with the list of what is.
 - **Fix: card restarts in token mode were misreported.** A firmware dry run said "back after 20 s"
   while the session was already dead, and a flash said "did not come back" although the card was up.
   Restarts are now followed with an unauthenticated `GET /redfish/v1` (down, then up). In token
